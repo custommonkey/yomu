@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="よむ">
+<meta name="robots" content="noindex">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<title>よむ</title>
+<style>
+:root { --bg: #faf6ec; --fg: #2b2822; --dim: #6f695d; --line: #d9d1be; --card: #fffdf7; --accent: #a63d2a; color-scheme: light dark; }
+@media (prefers-color-scheme: dark) { :root { --bg: #1d1b18; --fg: #e9e3d6; --dim: #a59d8d; --line: #45403a; --card: #2a2723; --accent: #ec8f7a; } }
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 17px/1.5 "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif; }
+main { max-width: 34rem; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 1rem) 1.25rem calc(env(safe-area-inset-bottom) + 9rem); }
+h1 { font-size: 1.5rem; font-weight: 600; line-height: 1.9; margin: .5rem 0 1rem; }
+h2 { font-size: 1.1rem; font-weight: 400; text-align: center; color: var(--dim); margin: 3rem 0 1.5rem; }
+button { font: inherit; color: inherit; background: none; border: 0; min-height: 44px; padding: .5rem 1rem; border-radius: .6rem; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+button:focus-visible, .word:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.back { padding-left: 0; color: var(--dim); }
+.story { display: block; width: 100%; text-align: left; background: var(--card); border: 1px solid var(--line); margin: 0 0 .7rem; padding: .7rem 1rem; }
+.story b { display: block; font-weight: 500; font-size: 1.15rem; line-height: 1.9; }
+.story small, .note { color: var(--dim); font-size: .85rem; }
+.line { font-size: 1.35rem; line-height: 2.2; margin: 0 0 1rem; }
+rt { font-size: .5em; user-select: none; -webkit-user-select: none; }
+.word { border-bottom: 1px dotted var(--dim); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.word.on, .tr.on { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.tr { font-size: .8rem; color: var(--dim); padding: 0 .8rem; vertical-align: middle; }
+.end { border-top: 1px solid var(--line); margin-top: 3rem; padding-top: 1.5rem; text-align: center; }
+.choices { display: grid; gap: .6rem; margin: 1rem 0; }
+.choices button, .next, .share { border: 1px solid var(--line); background: var(--card); width: 100%; }
+.choices button[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.choices small { color: var(--dim); margin-left: .5rem; }
+.next { border-color: var(--accent); }
+#sheet { position: fixed; inset: auto 0 0; background: var(--card); border-top: 1px solid var(--line); box-shadow: 0 -4px 20px #0002; padding: 1rem 1.25rem calc(env(safe-area-inset-bottom) + 1.25rem); font-size: 1.15rem; }
+#sheet div { max-width: 34rem; margin: 0 auto; }
+#sheet b { font-weight: 500; font-size: 1.4rem; line-height: 1.9; margin-right: .8rem; }
+</style>
+</head>
+<body>
+<main id="app"></main>
+<aside id="sheet" aria-live="polite" hidden><div></div></aside>
+<script>
+"use strict";
+const $app = document.getElementById("app"), $sheet = document.getElementById("sheet");
+let stories = [], stopReading = () => {};
+
+// --- storage: an append-only log, one localStorage key per day ---
+const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const device = read("device", null) ?? (() => { const d = Math.random().toString(36).slice(2, 8); localStorage.setItem("device", JSON.stringify(d)); return d; })();
+let seq = read("seq", 0);
+function log(event) {
+  const t = new Date().toISOString(), key = "log:" + t.slice(0, 10);
+  try {
+    localStorage.setItem("seq", JSON.stringify(++seq));
+    localStorage.setItem(key, JSON.stringify([...read(key, []), { id: `${device}-${seq}`, t, ...event }]));
+  } catch { alert("The reading log is full. Please share it to your laptop."); }
+}
+const allEvents = () => Object.keys(localStorage).filter(k => k.startsWith("log:")).sort().flatMap(k => read(k, []));
+const progress = id => read("p:" + id, { at: 0, max: 0, done: false, rating: null });
+const saveProgress = (id, p) => localStorage.setItem("p:" + id, JSON.stringify(p));
+
+// --- small DOM helpers (text only, never HTML strings) ---
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) k in e ? e[k] = v : e.setAttribute(k, v);
+  e.append(...kids);
+  return e;
+}
+const ruby = rs => rs.map(r => typeof r === "string" ? r : el("ruby", {}, r[0], el("rt", {}, r[1])));
+
+let lit = null;
+function closeSheet() { $sheet.hidden = true; lit?.classList.remove("on"); lit = null; }
+function openSheet(target, ...content) {
+  const again = lit === target;
+  closeSheet();
+  if (again) return false;
+  lit = target; target.classList.add("on");
+  $sheet.firstElementChild.replaceChildren(...content); $sheet.hidden = false;
+  return true;
+}
+document.addEventListener("click", e => { if (!e.target.closest(".word, .tr, #sheet")) closeSheet(); });
+
+// --- story list ---
+function showList() {
+  const status = s => { const p = progress(s.id), n = s.parts.flatMap(x => x.lines).length;
+    return p.done ? "✓ read" : p.max > 0 ? `${Math.round(100 * p.max / n)}%` : "new"; };
+  const share = el("button", { className: "share", onclick: shareLog }, "Share reading log");
+  $app.replaceChildren(el("h1", {}, "よむ"),
+    ...stories.map(s => el("button", { className: "story", onclick: () => location.hash = s.id }, el("b", {}, ...ruby(s.title)), el("small", { lang: "en" }, status(s)))),
+    el("p", { className: "note", lang: "en" }, "Your reading log stays on this device until you share it."), share);
+  document.title = "よむ"; scrollTo(0, 0);
+}
+
+async function shareLog() {
+  const name = `yomu-log-${new Date().toISOString().slice(0, 10)}.json`, text = JSON.stringify(allEvents(), null, 1);
+  const file = new File([text], name, { type: "application/json" });
+  if (navigator.canShare?.({ files: [file] }) && matchMedia("(pointer: coarse)").matches) {
+    try { await navigator.share({ files: [file] }); } catch (e) { if (e.name !== "AbortError") throw e; }
+  } else {
+    const a = el("a", { href: URL.createObjectURL(file), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
+}
+
+// --- reading ---
+function showStory(s) {
+  const p = progress(s.id), lineEls = [];
+  log({ s: s.id, e: "open", l: p.done ? 0 : p.at });
+  const word = (seg, l) => {
+    const span = el("span", { className: "word", role: "button", tabIndex: 0 }, ...ruby(seg.r));
+    span.onclick = () => { if (openSheet(span, el("b", {}, ...ruby(seg.r)), el("span", { lang: "en" }, seg.m))) log({ s: s.id, e: "word", l, w: seg.w }); };
+    span.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); span.click(); } };
+    return span;
+  };
+  const kids = [el("button", { className: "back", onclick: () => location.hash = "" }, "← 一覧"), el("h1", {}, ...ruby(s.title))];
+  for (const part of s.parts) {
+    kids.push(el("h2", {}, part.h));
+    for (const line of part.lines) {
+      const l = lineEls.length, tr = el("button", { className: "tr", "aria-label": "Translate this line" }, "訳");
+      tr.onclick = () => { if (openSheet(tr, el("span", { lang: "en" }, line.en))) log({ s: s.id, e: "line", l }); };
+      const row = el("p", { className: "line" }, ...line.s.flatMap(seg => seg.w ? [word(seg, l)] : ruby(seg.r)), tr);
+      lineEls.push(row); kids.push(row);
+    }
+  }
+  const buttons = [["more", "続き", "more like this"], ["hard", "難しい", "too hard"], ["dull", "つまらない", "dull"]].map(([v, ja, en]) => {
+    const b = el("button", { onclick: () => { p.rating = v; saveProgress(s.id, p); log({ s: s.id, e: "rate", v }); mark(); } }, ja, el("small", { lang: "en" }, en));
+    b.dataset.v = v; return b; });
+  const mark = () => buttons.forEach(b => b.setAttribute("aria-pressed", b.dataset.v === p.rating)); mark();
+  const end = el("section", { className: "end" }, el("p", {}, s.end), el("div", { className: "choices" }, ...buttons),
+    ...stories.filter(n => n.after === s.id).map(n => el("button", { className: "next", onclick: () => location.hash = n.id }, "次へ: ", ...ruby(n.title))));
+  $app.replaceChildren(...kids, end);
+
+  // A line counts as passed once it has scrolled off the top, or the end is reached.
+  let timer, endTimer;
+  const settle = () => {
+    const at = lineEls.findIndex(x => x.getBoundingClientRect().bottom > 0);
+    if (at < 0) return;
+    p.at = at;
+    if (at > p.max) { p.max = at; log({ s: s.id, e: "reach", l: at }); }
+    saveProgress(s.id, p);
+  };
+  const onScroll = () => { clearTimeout(timer); timer = setTimeout(settle, 400); };
+  addEventListener("scroll", onScroll, { passive: true });
+  const watch = new IntersectionObserver(([x]) => {
+    clearTimeout(endTimer);
+    if (x.isIntersecting) endTimer = setTimeout(() => { p.max = lineEls.length; p.done = true; saveProgress(s.id, p); log({ s: s.id, e: "finish" }); watch.disconnect(); }, 600);
+  });
+  stopReading = () => { clearTimeout(timer); clearTimeout(endTimer); removeEventListener("scroll", onScroll); watch.disconnect(); };
+  document.title = s.title.map(r => typeof r === "string" ? r : r[0]).join("");
+  if (!p.done && p.at > 0) lineEls[p.at].scrollIntoView(); else scrollTo(0, 0);
+  watch.observe(end.firstElementChild);
+}
+
+function route() {
+  stopReading(); stopReading = () => {}; closeSheet();
+  const s = stories.find(x => x.id === decodeURIComponent(location.hash.slice(1)));
+  s ? showStory(s) : showList();
+}
+history.scrollRestoration = "manual";
+addEventListener("hashchange", route);
+navigator.storage?.persist?.();
+fetch("stories.json").then(r => r.json()).then(x => { stories = x; route(); })
+  .catch(() => $app.replaceChildren(el("p", { lang: "en" }, "The stories couldn't be loaded. Open this once with a connection.")));
+navigator.serviceWorker?.register("sw.js");
+</script>
+</body>
+</html>
