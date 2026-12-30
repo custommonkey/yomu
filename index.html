@@ -24,6 +24,16 @@ button:focus-visible, .word:focus-visible { outline: 2px solid var(--accent); ou
 .back { padding-left: 0; color: var(--dim); }
 .story { display: block; width: 100%; text-align: left; background: var(--card); border: 1px solid var(--line); margin: 0 0 .7rem; padding: .7rem 1rem; }
 .story b { display: block; font-weight: 500; font-size: 1.15rem; line-height: 1.9; }
+.story small { display: flex; align-items: center; gap: .6rem; }
+.story.new { border-left: 4px solid var(--accent); }
+.story.new small { color: var(--accent); font-weight: 600; }
+.story.done { background: none; }
+.story.done b { color: var(--dim); font-size: 1.05rem; }
+.story progress { flex: 1; height: 5px; appearance: none; -webkit-appearance: none; border: 0; border-radius: 3px; overflow: hidden; background: var(--line); }
+.story progress::-webkit-progress-bar { background: var(--line); }
+.story progress::-webkit-progress-value { background: var(--accent); }
+.story progress::-moz-progress-bar { background: var(--accent); }
+main > h2.group { text-align: left; font-size: 1rem; margin: 1.8rem 0 .7rem; }
 .story small, .note { color: var(--dim); font-size: .85rem; }
 .line { font-size: 1.35rem; line-height: 2.2; margin: 0 0 1rem; }
 rt { font-size: .5em; user-select: none; -webkit-user-select: none; }
@@ -87,11 +97,17 @@ document.addEventListener("click", e => { if (!e.target.closest(".word, .tr, #sh
 
 // --- story list ---
 function showList() {
-  const status = s => { const p = progress(s.id), n = s.parts.flatMap(x => x.lines).length;
-    return p.done ? "✓ read" : p.max > 0 ? `${Math.round(100 * p.max / n)}%` : "new"; };
+  const state = s => { const p = progress(s.id); return p.done ? "done" : p.max > 0 ? "started" : "new"; };
+  const status = s => {
+    const st = state(s), max = s.parts.flatMap(x => x.lines).length, value = progress(s.id).max;
+    return st === "done" ? ["✓ read"] : st === "new" ? ["● new"] : [`${Math.round(100 * value / max)}% read`, el("progress", { max, value, "aria-hidden": "true" })];
+  };
+  const card = s => el("button", { className: "story " + state(s), onclick: () => location.hash = s.id }, el("b", {}, ...ruby(s.title)), el("small", { lang: "en" }, ...status(s)));
+  const group = (ja, en, list) => list.length ? [el("h2", { className: "group" }, ja, el("span", { lang: "en" }, ` · ${en} (${list.length})`)), ...list.map(card)] : [];
+  const pick = st => stories.filter(s => state(s) === st);
   const share = el("button", { className: "share", onclick: shareLog }, "Share reading log");
   $app.replaceChildren(el("h1", {}, "よむ"),
-    ...stories.map(s => el("button", { className: "story", onclick: () => location.hash = s.id }, el("b", {}, ...ruby(s.title)), el("small", { lang: "en" }, status(s)))),
+    ...group("途中", "in progress", pick("started")), ...group("まだ読んでいない", "unread", pick("new")), ...group("読んだ", "read", pick("done")),
     el("p", { className: "note", lang: "en" }, "Your reading log stays on this device until you share it."), share);
   document.title = "よむ"; scrollTo(0, 0);
 }
