@@ -40,13 +40,11 @@ rt { font-size: .5em; user-select: none; -webkit-user-select: none; }
 .word { border-bottom: 1px dotted var(--dim); cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .word.on, .tr.on { background: color-mix(in srgb, var(--accent) 22%, transparent); }
 .tr { font-size: .8rem; color: var(--dim); padding: 0 .8rem; vertical-align: middle; }
-.play, .show { font-size: .8rem; color: var(--dim); vertical-align: middle; }
-.play { padding: 0 .8rem; }
-.listening .play { font-size: 1.2rem; color: var(--accent); padding-left: 0; }
-.show { border: 1px dashed var(--line); font-size: .9rem; }
-.veiled .txt, .veiled .tr, .line:not(.veiled) .show { display: none; }
+.play { font-size: .8rem; color: var(--dim); vertical-align: middle; padding: 0 .8rem; }
 .speaking { background: color-mix(in srgb, var(--accent) 14%, transparent); border-radius: .6rem; }
-.controls { position: sticky; top: 0; z-index: 1; display: flex; gap: .5rem; padding: calc(env(safe-area-inset-top) + .4rem) 0 .4rem; background: var(--bg); }
+.controls.playing { position: sticky; top: 0; z-index: 1; }
+.controls { display: flex; gap: .5rem; padding: .4rem 0; background: var(--bg); }
+.controls.playing { padding-top: calc(env(safe-area-inset-top) + .4rem); }
 .controls button { flex: 1; padding: .4rem; font-size: .9rem; border: 1px solid var(--line); background: var(--card); }
 .end { border-top: 1px solid var(--line); margin-top: 3rem; padding-top: 1.5rem; text-align: center; }
 .choices { display: grid; gap: .6rem; margin: 1rem 0; }
@@ -106,7 +104,7 @@ document.addEventListener("click", e => { if (!e.target.closest(".word, .tr, #sh
 
 // --- speech: the device's own Japanese voice ---
 const RATES = [0.6, 0.8, 1], canSpeak = "speechSynthesis" in window;
-let listening = false, rate = read("rate", 0.8), speechRun = 0, utterance, onHush = () => {};
+let rate = read("rate", 0.8), speechRun = 0, utterance, onHush = () => {};
 const spoken = line => line.s.flatMap(seg => seg.r).map(r => typeof r === "string" ? r : r[0]).join("");
 const hasSpeech = text => /[\p{L}\p{N}]/u.test(text);
 function hush() { speechRun++; if (canSpeak) speechSynthesis.cancel(); onHush(); }
@@ -136,7 +134,6 @@ function showList() {
   $app.replaceChildren(el("h1", {}, "よむ"),
     ...group("途中", "in progress", pick("started")), ...group("まだ読んでいない", "unread", pick("new")), ...group("読んだ", "read", pick("done")),
     el("p", { className: "note", lang: "en" }, "Your reading log stays on this device until you copy or share it."), copy, share);
-  $app.classList.remove("listening"); listening = false;
   document.title = "よむ"; scrollTo(0, 0);
 }
 
@@ -159,10 +156,9 @@ async function shareLog() {
 
 // --- reading ---
 function showStory(s) {
-  const p = progress(s.id), lineEls = [], lines = s.parts.flatMap(x => x.lines), listen = listening;
-  // Listening is logged apart from reading (m: "l"), and never changes reading progress.
-  const note = event => log(listen ? { s: s.id, m: "l", ...event } : { s: s.id, ...event });
-  note({ e: "open", l: listen || p.done ? 0 : p.at });
+  const p = progress(s.id), lineEls = [], lines = s.parts.flatMap(x => x.lines);
+  const note = event => log({ s: s.id, ...event });
+  note({ e: "open", l: p.done ? 0 : p.at });
   const word = (seg, l) => {
     const span = el("span", { className: "word", role: "button", tabIndex: 0 }, ...ruby(seg.r));
     span.onclick = () => { if (openSheet(span, el("b", {}, ...ruby(seg.r)), el("span", { lang: "en" }, seg.m))) note({ e: "word", l, w: seg.w }); };
@@ -170,11 +166,11 @@ function showStory(s) {
     return span;
   };
   // Speak line i, then carry on to the next one if "all" is set.
-  let playing = false;
+  let playing = false, from = 0;
   const play = (i, all) => {
     hush();
     while (all && i < lines.length && !hasSpeech(spoken(lines[i]))) i++;
-    if (i >= lines.length) return;
+    if (i >= lines.length) return lineEls[from].scrollIntoView({ block: "center", behavior: "instant" });
     playing = all; showPlaying();
     lineEls[i].classList.add("speaking");
     if (all) lineEls[i].scrollIntoView({ block: "center", behavior: "smooth" });
@@ -187,19 +183,15 @@ function showStory(s) {
   const playAll = el("button", { onclick: () => {
     if (playing) return hush();
     const at = Math.max(0, lineEls.findIndex(x => x.getBoundingClientRect().top > 0));
-    note({ e: "all", l: at }); play(at, true);
+    from = at; note({ m: "l", e: "all", l: at }); play(at, true);
   } });
-  const showPlaying = () => playAll.textContent = playing ? "■ Stop" : "▶ Play all";
+  const speed = el("button", { onclick: () => { rate = RATES[(RATES.indexOf(rate) + 1) % RATES.length]; localStorage.setItem("rate", JSON.stringify(rate)); speed.textContent = `Speed ${rate}×`; } }, `Speed ${rate}×`);
+  const controls = el("div", { className: "controls", lang: "en" }, playAll, speed);
+  const showPlaying = () => { playAll.textContent = playing ? "■ Stop" : "▶\uFE0E Play all"; controls.classList.toggle("playing", playing); };
   onHush = () => { playing = false; showPlaying(); lineEls.forEach(x => x.classList.remove("speaking")); };
   showPlaying();
-  function controls() {
-    const swap = el("button", { onclick: () => { listening = !listen; route(); } }, listen ? "Back to reading" : "🎧 Listening mode");
-    if (!listen) return el("div", { className: "controls", lang: "en", style: "position: static" }, swap);
-    const speed = el("button", { onclick: () => { rate = RATES[(RATES.indexOf(rate) + 1) % RATES.length]; localStorage.setItem("rate", JSON.stringify(rate)); speed.textContent = `Speed ${rate}×`; } }, `Speed ${rate}×`);
-    return el("div", { className: "controls", lang: "en" }, playAll, speed, swap);
-  }
   const kids = [el("button", { className: "back", onclick: () => location.hash = "" }, "← 一覧"), el("h1", {}, ...ruby(s.title))];
-  if (canSpeak) kids.push(controls());
+  if (canSpeak) kids.push(controls);
   for (const part of s.parts) {
     kids.push(el("h2", {}, part.h));
     for (const line of part.lines) {
@@ -207,31 +199,24 @@ function showStory(s) {
       tr.onclick = () => { if (openSheet(tr, el("span", { lang: "en" }, line.en))) note({ e: "line", l }); };
       const txt = el("span", { className: "txt" }, ...line.s.flatMap(seg => seg.w ? [word(seg, l)] : ruby(seg.r)));
       const row = el("p", { className: "line" }, txt, tr);
-      if (canSpeak && hasSpeech(spoken(line))) {
-        const button = el("button", { className: "play", "aria-label": "Play this line", onclick: () => { note({ e: "hear", l }); play(l, false); } }, "▶\uFE0E");
-        if (listen) {
-          row.classList.add("veiled");
-          row.prepend(button, el("button", { className: "show", lang: "en", onclick: () => { row.classList.remove("veiled"); note({ e: "reveal", l }); } }, "show text"));
-        } else txt.after(button);
-      }
+      if (canSpeak && hasSpeech(spoken(line)))
+        txt.after(el("button", { className: "play", "aria-label": "Play this line", onclick: () => { note({ m: "l", e: "hear", l }); play(l, false); } }, "▶\uFE0E"));
       lineEls.push(row); kids.push(row);
     }
   }
-  let rating = listen ? null : p.rating;
   const buttons = [["more", "続き", "more like this"], ["hard", "難しい", "too hard"], ["dull", "つまらない", "dull"]].map(([v, ja, en]) => {
-    const b = el("button", { onclick: () => { rating = v; if (!listen) { p.rating = v; saveProgress(s.id, p); } note({ e: "rate", v }); mark(); } }, ja, el("small", { lang: "en" }, en));
+    const b = el("button", { onclick: () => { p.rating = v; saveProgress(s.id, p); note({ e: "rate", v }); mark(); } }, ja, el("small", { lang: "en" }, en));
     b.dataset.v = v; return b; });
-  const mark = () => buttons.forEach(b => b.setAttribute("aria-pressed", b.dataset.v === rating)); mark();
+  const mark = () => buttons.forEach(b => b.setAttribute("aria-pressed", b.dataset.v === p.rating)); mark();
   const end = el("section", { className: "end" }, el("p", {}, s.end), el("div", { className: "choices" }, ...buttons),
     ...stories.filter(n => n.after === s.id).map(n => el("button", { className: "next", onclick: () => location.hash = n.id }, "次へ: ", ...ruby(n.title))));
   $app.replaceChildren(...kids, end);
-  $app.classList.toggle("listening", listen);
 
   // A line counts as passed once it has scrolled off the top, or the end is reached.
   let timer, endTimer;
   const settle = () => {
     const at = lineEls.findIndex(x => x.getBoundingClientRect().bottom > 0);
-    if (at < 0 || listen) return;
+    if (at < 0 || playing) return; // Play all scrolls the page, which isn't reading
     p.at = at;
     if (at > p.max) { p.max = at; log({ s: s.id, e: "reach", l: at }); }
     saveProgress(s.id, p);
@@ -240,11 +225,11 @@ function showStory(s) {
   addEventListener("scroll", onScroll, { passive: true });
   const watch = new IntersectionObserver(([x]) => {
     clearTimeout(endTimer);
-    if (x.isIntersecting) endTimer = setTimeout(() => { if (!listen) { p.max = lineEls.length; p.done = true; saveProgress(s.id, p); } note({ e: "finish" }); watch.disconnect(); }, 600);
+    if (x.isIntersecting) endTimer = setTimeout(() => { if (playing) return; p.max = lineEls.length; p.done = true; saveProgress(s.id, p); note({ e: "finish" }); watch.disconnect(); }, 600);
   });
   stopReading = () => { hush(); onHush = () => {}; clearTimeout(timer); clearTimeout(endTimer); removeEventListener("scroll", onScroll); watch.disconnect(); };
   document.title = s.title.map(r => typeof r === "string" ? r : r[0]).join("");
-  if (!listen && !p.done && p.at > 0) lineEls[p.at].scrollIntoView(); else scrollTo(0, 0);
+  if (!p.done && p.at > 0) lineEls[p.at].scrollIntoView(); else scrollTo(0, 0);
   watch.observe(end.firstElementChild);
 }
 
