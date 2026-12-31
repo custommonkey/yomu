@@ -45,6 +45,7 @@ rt { font-size: .5em; user-select: none; -webkit-user-select: none; }
 .choices button, .next, .share { border: 1px solid var(--line); background: var(--card); width: 100%; }
 .choices button[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .choices small { color: var(--dim); margin-left: .5rem; }
+.share + .share { margin-top: .6rem; }
 .next { border-color: var(--accent); }
 #sheet { position: fixed; inset: auto 0 0; background: var(--card); border-top: 1px solid var(--line); box-shadow: 0 -4px 20px #0002; padding: 1rem 1.25rem calc(env(safe-area-inset-bottom) + 1.25rem); font-size: 1.15rem; }
 #sheet div { max-width: 34rem; margin: 0 auto; }
@@ -106,10 +107,18 @@ function showList() {
   const group = (ja, en, list) => list.length ? [el("h2", { className: "group" }, ja, el("span", { lang: "en" }, ` · ${en} (${list.length})`)), ...list.map(card)] : [];
   const pick = st => stories.filter(s => state(s) === st);
   const share = el("button", { className: "share", onclick: shareLog }, "Share reading log");
+  const copy = el("button", { className: "share", onclick: () => copyLog(copy) }, "Copy reading log");
   $app.replaceChildren(el("h1", {}, "よむ"),
     ...group("途中", "in progress", pick("started")), ...group("まだ読んでいない", "unread", pick("new")), ...group("読んだ", "read", pick("done")),
-    el("p", { className: "note", lang: "en" }, "Your reading log stays on this device until you share it."), share);
+    el("p", { className: "note", lang: "en" }, "Your reading log stays on this device until you copy or share it."), copy, share);
   document.title = "よむ"; scrollTo(0, 0);
+}
+
+async function copyLog(button) {
+  const label = "Copy reading log";
+  try { await navigator.clipboard.writeText(JSON.stringify(allEvents())); button.textContent = "✓ Copied"; }
+  catch { button.textContent = "Couldn't copy. Use Share instead."; }
+  setTimeout(() => button.textContent = label, 4000);
 }
 
 async function shareLog() {
