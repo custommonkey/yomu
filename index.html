@@ -130,29 +130,35 @@ function showList() {
   const group = (ja, en, list) => list.length ? [el("h2", { className: "group" }, ja, el("span", { lang: "en" }, ` · ${en} (${list.length})`)), ...list.map(card)] : [];
   const pick = st => stories.filter(s => state(s) === st);
   const share = el("button", { className: "share", onclick: shareLog }, "Share reading log");
-  const copy = el("button", { className: "share", onclick: () => copyLog(copy) }, "Copy reading log");
+  const copy = el("button", { className: "share", onclick: () => copyText(copy, JSON.stringify(allEvents())) }, "Copy reading log");
   $app.replaceChildren(el("h1", {}, "よむ"),
     ...group("途中", "in progress", pick("started")), ...group("まだ読んでいない", "unread", pick("new")), ...group("読んだ", "read", pick("done")),
     el("p", { className: "note", lang: "en" }, "Your reading log stays on this device until you copy or share it."), copy, share);
   document.title = "よむ"; scrollTo(0, 0);
 }
 
-async function copyLog(button) {
-  const label = "Copy reading log";
-  try { await navigator.clipboard.writeText(JSON.stringify(allEvents())); button.textContent = "✓ Copied"; }
+async function copyText(button, text) {
+  const label = button.textContent;
+  try { await navigator.clipboard.writeText(text); button.textContent = "✓ Copied"; }
   catch { button.textContent = "Couldn't copy. Use Share instead."; }
-  setTimeout(() => button.textContent = label, 4000);
+  button.disabled = true;
+  setTimeout(() => { button.textContent = label; button.disabled = false; }, 2500);
 }
 
-async function shareLog() {
-  const name = `yomu-log-${new Date().toISOString().slice(0, 10)}.json`, text = JSON.stringify(allEvents(), null, 1);
-  const file = new File([text], name, { type: "application/json" });
+// The share sheet on a phone, a download on a laptop.
+async function shareFile(name, type, text) {
+  const file = new File([text], name, { type });
   if (navigator.canShare?.({ files: [file] }) && matchMedia("(pointer: coarse)").matches) {
     try { await navigator.share({ files: [file] }); } catch (e) { if (e.name !== "AbortError") throw e; }
   } else {
     const a = el("a", { href: URL.createObjectURL(file), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   }
 }
+const shareLog = () => shareFile(`yomu-log-${new Date().toISOString().slice(0, 10)}.json`, "application/json", JSON.stringify(allEvents(), null, 1));
+
+// Plain Japanese for text-to-speech apps, the same as build.py's speechify/ files: no furigana, notes or English.
+const plainTitle = s => s.title.map(r => typeof r === "string" ? r : r[0]).join("").replace(/ \([A-Z]\)$/, "");
+const plainText = s => `${plainTitle(s)}。\n\n${s.parts.map(part => part.lines.map(spoken).filter(hasSpeech).join("\n")).join("\n\n")}\n`;
 
 // --- reading ---
 function showStory(s) {
@@ -192,6 +198,8 @@ function showStory(s) {
   showPlaying();
   const kids = [el("button", { className: "back", onclick: () => location.hash = "" }, "← 一覧"), el("h1", {}, ...ruby(s.title))];
   if (canSpeak) kids.push(controls);
+  const copy = el("button", { onclick: () => copyText(copy, plainText(s)) }, "Copy text");
+  kids.push(el("div", { className: "controls", lang: "en" }, el("button", { onclick: () => shareFile(`${document.title}.txt`, "text/plain", plainText(s)) }, "Share text"), copy));
   for (const part of s.parts) {
     kids.push(el("h2", {}, part.h));
     for (const line of part.lines) {
