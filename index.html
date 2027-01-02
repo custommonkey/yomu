@@ -33,6 +33,19 @@ button:focus-visible, .word:focus-visible { outline: 2px solid var(--accent); ou
 .story progress::-webkit-progress-bar { background: var(--line); }
 .story progress::-webkit-progress-value { background: var(--accent); }
 .story progress::-moz-progress-bar { background: var(--accent); }
+.series { background: var(--card); border: 1px solid var(--line); border-radius: .6rem; margin: 0 0 .9rem; padding: .6rem 1rem; }
+.series.done { background: none; }
+.series.done summary b { color: var(--dim); }
+.series summary { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 .8rem; min-height: 44px; cursor: pointer; list-style: none; -webkit-tap-highlight-color: transparent; }
+.series summary::-webkit-details-marker { display: none; }
+.series summary b { font-weight: 500; font-size: 1.15rem; line-height: 1.9; }
+.series summary small { color: var(--dim); font-size: .85rem; }
+.series summary small::after { content: " ▾"; } .series details[open] summary small::after { content: " ▴"; }
+.series .story { margin: .5rem 0 0; background: var(--bg); }
+.series .next { margin: .5rem 0 .3rem; text-align: left; line-height: 1.9; }
+.series details[open] + .next { display: none; } /* it's in the open list already */
+.series .next small { display: flex; align-items: center; gap: .6rem; color: var(--accent); font-size: .85rem; }
+.series .next progress { flex: 1; height: 5px; accent-color: var(--accent); }
 main > h2.group { text-align: left; font-size: 1rem; margin: 1.8rem 0 .7rem; }
 .story small, .note { color: var(--dim); font-size: .85rem; }
 .line { font-size: 1.35rem; line-height: 2.2; margin: 0 0 1rem; }
@@ -120,19 +133,43 @@ function speak(text, done) {
 }
 
 // --- story list ---
+// Chapters that follow one another, oldest first. Hidden stories are left out.
+const unfolded = new Set();
+const shown = () => stories.filter(s => !s.hidden);
+function series() {
+  const list = shown();
+  return list.filter(s => !list.some(x => x.id === s.after)).map(first => {
+    const chapters = [first];
+    for (let n; (n = list.find(x => x.after === chapters.at(-1).id));) chapters.push(n);
+    return chapters;
+  });
+}
+const seriesTitle = s => [...s.title.slice(0, -1), typeof s.title.at(-1) === "string" ? s.title.at(-1).replace(/ \d+$/, "") : s.title.at(-1)];
+
 function showList() {
   const state = s => { const p = progress(s.id); return p.done ? "done" : p.max > 0 ? "started" : "new"; };
   const status = s => {
     const st = state(s), max = s.parts.flatMap(x => x.lines).length, value = progress(s.id).max;
     return st === "done" ? ["✓ read"] : st === "new" ? ["● new"] : [`${Math.round(100 * value / max)}% read`, el("progress", { max, value, "aria-hidden": "true" })];
   };
-  const card = s => el("button", { className: "story " + state(s), onclick: () => location.hash = s.id }, el("b", {}, ...ruby(s.title)), el("small", { lang: "en" }, ...status(s)));
-  const group = (ja, en, list) => list.length ? [el("h2", { className: "group" }, ja, el("span", { lang: "en" }, ` · ${en} (${list.length})`)), ...list.map(card)] : [];
-  const pick = st => stories.filter(s => state(s) === st);
+  const chapter = s => el("button", { className: "story " + state(s), onclick: () => location.hash = s.id }, el("b", {}, ...ruby(s.title)), el("small", { lang: "en" }, ...status(s)));
+  const card = chapters => {
+    const next = chapters.find(s => state(s) === "started") ?? chapters.find(s => state(s) === "new");
+    const read = chapters.filter(s => state(s) === "done").length, id = chapters[0].id;
+    const more = next ? "" : chapters.at(-1).end === "おわり" ? " · complete" : " · more to come";
+    const all = el("details", { open: unfolded.has(id), ontoggle: e => e.target.open ? unfolded.add(id) : unfolded.delete(id) },
+      el("summary", {}, el("b", {}, ...ruby(seriesTitle(chapters[0]))), el("small", { lang: "en" }, `${read} of ${chapters.length} read${more}`)), ...chapters.map(chapter));
+    return el("section", { className: "series" + (next ? "" : " done") }, all,
+      ...(next ? [el("button", { className: "next", onclick: () => location.hash = next.id }, "▶\uFE0E ", ...ruby(next.title), el("small", { lang: "en" }, ...status(next)))] : []));
+  };
+  const group = (ja, en, list) => list.length ? [el("h2", { className: "group" }, ja, el("span", { lang: "en" }, ` · ${en}`)), ...list.map(card)] : [];
+  const all = series(), toRead = all.filter(c => c.some(s => state(s) !== "done"));
+  const rank = c => c.some(s => state(s) === "started") ? 0 : c.some(s => state(s) === "done") ? 1 : 2;
+  toRead.sort((a, b) => rank(a) - rank(b));
   const share = el("button", { className: "share", onclick: shareLog }, "Share reading log");
   const copy = el("button", { className: "share", onclick: () => copyText(copy, JSON.stringify(allEvents())) }, "Copy reading log");
   $app.replaceChildren(el("h1", {}, "よむ"),
-    ...group("途中", "in progress", pick("started")), ...group("まだ読んでいない", "unread", pick("new")), ...group("読んだ", "read", pick("done")),
+    ...group("読む", "to read", toRead), ...group("読んだ", "read", all.filter(c => !toRead.includes(c))),
     el("p", { className: "note", lang: "en" }, "Your reading log stays on this device until you copy or share it."), copy, share);
   document.title = "よむ"; scrollTo(0, 0);
 }
@@ -217,7 +254,7 @@ function showStory(s) {
     b.dataset.v = v; return b; });
   const mark = () => buttons.forEach(b => b.setAttribute("aria-pressed", b.dataset.v === p.rating)); mark();
   const end = el("section", { className: "end" }, el("p", {}, s.end), el("div", { className: "choices" }, ...buttons),
-    ...stories.filter(n => n.after === s.id).map(n => el("button", { className: "next", onclick: () => location.hash = n.id }, "次へ: ", ...ruby(n.title))));
+    ...shown().filter(n => n.after === s.id).map(n => el("button", { className: "next", onclick: () => location.hash = n.id }, "次へ: ", ...ruby(n.title))));
   $app.replaceChildren(...kids, end);
 
   // A line counts as passed once it has scrolled off the top, or the end is reached.
